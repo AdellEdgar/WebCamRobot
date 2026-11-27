@@ -39,6 +39,11 @@ public class CameraPreview extends SurfaceView implements SurfaceHolder.Callback
             mCamera.stopPreview();
             Camera.Parameters parameters = mCamera.getParameters();
             // parameters.setPreviewSize(360, 240);
+
+            if (parameters.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
+                parameters.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+            }
+
             mCamera.setDisplayOrientation(90);       // imagen en vertical
             mCamera.setParameters(parameters);
             mCamera.setPreviewDisplay(surfaceHolder);
@@ -48,10 +53,9 @@ public class CameraPreview extends SurfaceView implements SurfaceHolder.Callback
         }
     }
 
-    // Se llama al cerrar la app: liberamos la cámara para otras apps
+    // ANTES -- Se llama al cerrar la app: liberamos la cámara para otras apps
+    // AHORA -- La cámara se libera en onPause de MainActivity
     @Override
     public void surfaceDestroyed(SurfaceHolder surfaceHolder) {
-        mCamera.stopPreview();
-        mCamera.release();
     }
 }

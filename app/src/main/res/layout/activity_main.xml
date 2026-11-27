@@ -112,4 +112,11 @@
         android:layout_height="wrap_content"
         android:text="Capture" />
 
+    <!-- Botón que abre la pantalla con las capturas guardadas -->
+    <Button
+        android:id="@+id/verCapturasButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Ver capturas" />
+
 </LinearLayout>
