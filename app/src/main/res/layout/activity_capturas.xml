@@ -5,11 +5,26 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
-    <Button
-        android:id="@+id/borrarButton"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Borrar capturas" />
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/atrasButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Atrás" />
+
+        <Button
+            android:id="@+id/borrarButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Borrar capturas" />
+
+    </LinearLayout>
 
     <ScrollView
         android:layout_width="match_parent"

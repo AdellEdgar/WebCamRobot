@@ -61,6 +61,10 @@ public class CapturasActivity extends AppCompatActivity {
 
         // Botón para borrar todas las capturas
         Button borrarButton = findViewById(R.id.borrarButton);
+
+        // Botón para volver a la pantalla principal
+        Button atrasButton = findViewById(R.id.atrasButton);
+
         borrarButton.setOnClickListener(v -> {
             if (fotos != null) {
                 for (int i = 0; i < fotos.length; i++) {
@@ -69,5 +73,7 @@ public class CapturasActivity extends AppCompatActivity {
             }
             container.removeAllViews();         // quita las fotos de la pantalla
         });
+
+        atrasButton.setOnClickListener(v -> finish());
     }
 }
