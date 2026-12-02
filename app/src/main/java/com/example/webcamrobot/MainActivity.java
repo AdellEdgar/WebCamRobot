@@ -5,11 +5,17 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Message;
+import android.text.format.Formatter;
 import android.util.Log;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
@@ -21,9 +27,20 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.StringTokenizer;
+import java.util.concurrent.Semaphore;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -34,6 +51,11 @@ public class MainActivity extends AppCompatActivity {
     private static final int CAMERA_PERMISSION_CODE = 100;  // código para identificar la petición de permiso
     private static File mediaFile = null;
     private static File mediaStorageDir = null;
+    private Handler handlerNetworkExecutorResult;   // buzón: el hilo del servidor deja aquí las órdenes
+    private NetworkExecutor networkExecutor;   // hilo del servidor web
+    // Semáforo de 1 permiso: o se escribe IMG.jpg o se lee, nunca las dos cosas a la vez
+    private final Semaphore semaforoFoto = new Semaphore(1);
+    private boolean haciendoFoto = false;   // true mientras la cámara está haciendo una foto
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -60,7 +82,52 @@ public class MainActivity extends AppCompatActivity {
         Button verCapturasButton = findViewById(R.id.verCapturasButton);
         verCapturasButton.setOnClickListener(v ->
                 startActivity(new Intent(this, CapturasActivity.class)));
+
+        // Handler, el buzón donde el hilo del servidor deja las órdenes.
+        // Looper.getMainLooper() → handleMessage se ejecuta en el hilo PRINCIPAL
+        handlerNetworkExecutorResult = new Handler(Looper.getMainLooper()) {
+            @Override
+            public void handleMessage(Message msg) {
+                String orden = (String) msg.obj;
+                Log.d("handlerNetworkExecutorResult", "Orden recibida: " + orden);
+
+                if (orden != null) {
+                    if (orden.equals("FORWARD")) {
+                        forward();
+                    } else if (orden.equals("BACKWARD")) {
+                        backward();
+                    } else if (orden.equals("LEFT")) {
+                        left();
+                    } else if (orden.equals("RIGHT")) {
+                        right();
+                    } else if (orden.equals("STOP")) {      // Añadido: el PDF no tiene este caso
+                        stop();
+                    } else if (orden.equals("CAMERA")) {
+                        captureCamera();
+                    }
+                }
+            }
+        };
+
+        // Arrancar el servidor web
+        // OBLIGATORIO después de crear el handler, ya que el hilo lo usa, y si arranco el hilo antes de crear el handler dará excepción
+        networkExecutor = new NetworkExecutor();
+        networkExecutor.start();   // start(), NO run()
+
+        // Para mostrar la URL del servidor
+        TextView httpURL = findViewById(R.id.httpURL);
+        WifiManager wifiManager = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+        int ip = wifiManager.getConnectionInfo().getIpAddress();
+        String ipTexto = Formatter.formatIpAddress(ip);
+        httpURL.setText("http://" + ipTexto + ":8082");
     }
+
+    // Provisional: aún no hay robot, solo muestro la orden
+    private void forward()  { Toast.makeText(this, "FORWARD", Toast.LENGTH_SHORT).show(); }
+    private void backward() { Toast.makeText(this, "BACKWARD", Toast.LENGTH_SHORT).show(); }
+    private void left()     { Toast.makeText(this, "LEFT", Toast.LENGTH_SHORT).show(); }
+    private void right()    { Toast.makeText(this, "RIGHT", Toast.LENGTH_SHORT).show(); }
+    private void stop()     { Toast.makeText(this, "STOP", Toast.LENGTH_SHORT).show(); }
 
 
     // Abre la cámara trasera (id 0). Devuelve null si no se puede.
@@ -78,6 +145,7 @@ public class MainActivity extends AppCompatActivity {
 
     // Inicializar mCamera, CameraPreview y añadirlo al FrameLayout
     private void startCamera() {
+        haciendoFoto = false;   // por si se minimizó la app a mitad de una foto
         mCamera = getCameraInstance();
         if (mCamera == null) {
             Toast.makeText(this, "No se pudo abrir la cámara", Toast.LENGTH_LONG).show();
@@ -120,9 +188,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
 
-    public void captureCamera(){
-        if (mCamera!=null) {
-            mCamera.takePicture(null, null, mPicture);
+    public void captureCamera() {
+        // No se hace otra foto hasta que termine la anterior
+        if (mCamera != null && !haciendoFoto) {
+            haciendoFoto = true;
+            try {
+                mCamera.takePicture(null, null, mPicture);
+            } catch (RuntimeException e) {
+                haciendoFoto = false;
+                Log.e("captureCamera", "ERROR: " + e);
+            }
         }
     }
 
@@ -135,18 +210,23 @@ public class MainActivity extends AppCompatActivity {
                     // Al hacer la foto el preview se congela
                     // Con esto vuelvo a ver el preview tras la foto
                     camera.startPreview();
+                    haciendoFoto = false;   // la foto ha terminado, ya se puede hacer otra
 
                     byte[] resized = resizeImage(data);
                     File pictureFile = getOutputMediaFile();
                     if (pictureFile == null) {
                         return;
                     }
+
+                    semaforoFoto.acquireUninterruptibly();   // pido el turno
                     try {
                         FileOutputStream fos = new FileOutputStream(pictureFile);
                         fos.write(resized);
                         fos.close();
                     } catch (Exception e) {
                         Log.e("onPictureTaken", "ERROR:" + e);
+                    } finally {
+                        semaforoFoto.release();              // devuelvo el turno, pase lo que pase
                     }
 
                     // Guardar también una copia a resolución completa en "capturas"
@@ -208,6 +288,202 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 Toast.makeText(this, "Sin permiso de cámara", Toast.LENGTH_LONG).show();
             }
+        }
+    }
+
+
+    // Clase adicional: hilo que hace de servidor web
+    public class NetworkExecutor extends Thread {
+
+        private static final int HTTP_SERVER_PORT = 8082;   // puerto del servidor
+        String fileStr;   // contenido de index.html
+
+        public NetworkExecutor() {
+            fileStr = readResourceTextFile();
+        }
+
+        @Override
+        public void run() {
+            ServerSocket unSocket;
+
+            // Abrir el puerto UNA sola vez
+            try {
+                unSocket = new ServerSocket(HTTP_SERVER_PORT);
+            } catch (IOException e) {
+                Log.e("NetworkExecutor", "No se pudo abrir el puerto: " + e);
+                return;
+            }
+
+            // HTTP exige que las líneas acaben en \r\n; así println() lo hace solo
+            System.setProperty("line.separator", "\r\n");
+
+            while (true) {
+                try {
+                    Socket scliente = unSocket.accept();   // espera a que se conecte un navegador
+
+                    // Objetos para leer y escribir en el socket
+                    BufferedReader in = new BufferedReader(
+                            new InputStreamReader(scliente.getInputStream()));
+                    PrintStream out = new PrintStream(
+                            new BufferedOutputStream(scliente.getOutputStream()));
+
+                    // Primera línea de la petición. Ej: "GET /forward HTTP/1.1"
+                    String cadena = in.readLine();
+                    Log.d("NetworkExecutor", "Petición: " + cadena);
+
+                    // Decodificar la petición
+                    if (cadena != null) {
+                        StringTokenizer st = new StringTokenizer(cadena);
+                        String commandString = st.nextToken().toUpperCase();   // "GET"
+
+                        if (commandString.equals("GET")) {
+                            String urlObjectString = st.nextToken();           // "/forward"
+                            Log.v("urlObjectString", urlObjectString);
+
+                            // PASO 16: página principal
+                            if (urlObjectString.toUpperCase().startsWith("/INDEX.HTML") ||
+                                    urlObjectString.toUpperCase().equals("/INDEX.HTM") ||
+                                    urlObjectString.equals("/")) {
+                                enviarIndex(out);
+                            }
+                            // PASO 17: órdenes de movimiento → orden al Handler + devolver la página
+                            else if (urlObjectString.toUpperCase().startsWith("/FORWARD")) {
+                                showDisplayMessage("FORWARD");
+                                enviarIndex(out);
+                            }
+                            else if (urlObjectString.toUpperCase().startsWith("/BACKWARD")) {
+                                showDisplayMessage("BACKWARD");
+                                enviarIndex(out);
+                            }
+                            else if (urlObjectString.toUpperCase().startsWith("/LEFT")) {
+                                showDisplayMessage("LEFT");
+                                enviarIndex(out);
+                            }
+                            else if (urlObjectString.toUpperCase().startsWith("/RIGHT")) {
+                                showDisplayMessage("RIGHT");
+                                enviarIndex(out);
+                            }
+                            else if (urlObjectString.toUpperCase().startsWith("/STOP")) {
+                                showDisplayMessage("STOP");
+                                enviarIndex(out);
+                            }
+
+                            // PASO 18: el navegador pide la imagen de la cámara
+                            else if (urlObjectString.toUpperCase().startsWith("/CAMERA.JPG") ||
+                                    urlObjectString.toUpperCase().startsWith("/CAMERA.")) {
+
+                                showDisplayMessage("CAMERA");   // pedir una foto nueva para la próxima vez
+
+                                semaforoFoto.acquireUninterruptibly();   // nadie escribe IMG.jpg mientras lo leo
+                                try {
+                                    File cameraFile = getOutputMediaFile();
+                                    if (cameraFile != null && cameraFile.exists()) {
+                                        String headerStr = getHTTP_Header(CODE_OK, "image/jpeg",
+                                                (int) cameraFile.length());
+                                        out.print(headerStr);
+
+                                        // Enviar el archivo en bloques de 4096 bytes
+                                        FileInputStream fis = new FileInputStream(cameraFile);
+                                        byte[] buffer = new byte[4096];
+                                        int n;
+                                        while ((n = fis.read(buffer)) > 0) {
+                                            out.write(buffer, 0, n);
+                                        }
+                                        fis.close();
+                                        out.flush();
+                                    }
+                                } finally {
+                                    semaforoFoto.release();
+                                }
+                            }
+                        }
+                    }
+                    out.flush();
+                    scliente.close();   // cerrar la conexión con este navegador
+                } catch (IOException e) {
+                    Log.e("NetworkExecutor", "ERROR: " + e);
+                }
+            }
+        }
+
+        // Envía la cabecera + index.html al navegador
+        private void enviarIndex(PrintStream out) {
+            String headerStr = getHTTP_Header(CODE_OK, "text/html", fileStr.length());
+            out.print(headerStr);
+            out.println(fileStr);
+            out.flush();
+        }
+
+        // Deja una orden en el buzón (Handler) para que la ejecute el hilo principal
+        private void showDisplayMessage(String orden) {
+            handlerNetworkExecutorResult.obtainMessage(0, orden).sendToTarget();
+        }
+
+        // Códigos de estado HTTP
+        final public int CODE_OK = 200;
+        final public int CODE_BADREQUEST = 400;
+        final public int CODE_FORBIDDEN = 403;
+        final public int CODE_NOTFOUND = 404;
+        final public int CODE_INTERNALSERVERERROR = 500;
+        final public int CODE_NOTIMPLEMENTED = 501;
+
+        // Construye la cabecera completa
+        private String getHTTP_Header(int headerStatusCode, String headerContentType, int headerFileLength) {
+            String result = getHTTP_HeaderStatus(headerStatusCode) +
+                    "\r\n" +
+                    getHTTP_HeaderContentLength(headerFileLength) +
+                    getHTTP_HeaderContentType(headerContentType) +
+                    "\r\n";
+            return result;
+        }
+
+        // Línea 1: "HTTP/1.0 200 OK", "HTTP/1.0 404 Not Found"...
+        private String getHTTP_HeaderStatus(int headerStatusCode) {
+            String result = "";
+            switch (headerStatusCode) {
+                case CODE_OK:
+                    result = "200 OK"; break;
+                case CODE_BADREQUEST:
+                    result = "400 Bad Request"; break;
+                case CODE_FORBIDDEN:
+                    result = "403 Forbidden"; break;
+                case CODE_NOTFOUND:
+                    result = "404 Not Found"; break;
+                case CODE_INTERNALSERVERERROR:
+                    result = "500 Internal Server Error"; break;
+                case CODE_NOTIMPLEMENTED:
+                    result = "501 Not Implemented"; break;
+            }
+            return ("HTTP/1.0 " + result);
+        }
+
+        // Línea 2: "Content-Length: 523"
+        private String getHTTP_HeaderContentLength(int headerFileLength) {
+            return "Content-Length: " + headerFileLength + "\r\n";
+        }
+
+        // Línea 3: "Content-Type: text/html"
+        private String getHTTP_HeaderContentType(String headerContentType) {
+            return "Content-Type: " + headerContentType + "\r\n";
+        }
+
+        // Lee res/raw/index.html y lo devuelve como String
+        public String readResourceTextFile() {
+            String fileStr = "";
+
+            InputStream is = getResources().openRawResource(R.raw.index);
+            BufferedReader br = new BufferedReader(new InputStreamReader(is));
+            String readLine = null;
+
+            try {
+                while ((readLine = br.readLine()) != null) {
+                    fileStr = fileStr + readLine + "\r\n";
+                }
+            } catch (IOException e) {
+                e.printStackTrace();
+            }
+
+            return fileStr;
         }
     }
 }

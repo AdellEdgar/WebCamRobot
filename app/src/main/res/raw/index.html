@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>TELEROBOT</title>
+    <script type="text/javascript">
+        function timedRefresh() {
+            objectToBeRefreshed = document.camerainput;
+            objectToBeRefreshed.src = "camera.jpg?" + Math.random();
+            setTimeout("timedRefresh()", 1000);
+        }
+    </script>
+</head>
+<body onload="timedRefresh();">
+<img src="camera.jpg" height="50%" name="camerainput"><br>
+<a href="/forward">Forward</a><br>
+<a href="/backward">Backward</a><br>
+<a href="/left">Left</a><br>
+<a href="/right">Right</a><br>
+<a href="/stop">Stop</a><br>
+<form name="input" action="message" method="get">
+    SHOW MESSAGE: <input type="text" name="text">
+    <input type="submit" value="Submit">
+</form>
+</body>
+</html>
