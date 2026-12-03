@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Environment;
@@ -39,6 +40,7 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URLDecoder;
 import java.util.StringTokenizer;
 import java.util.concurrent.Semaphore;
 
@@ -49,13 +51,14 @@ public class MainActivity extends AppCompatActivity {
     private android.hardware.Camera mCamera;       // la cámara
     private CameraPreview mCameraPreview;          // la vista que pinta la cámara
     private static final int CAMERA_PERMISSION_CODE = 100;  // código para identificar la petición de permiso
-    private static File mediaFile = null;
-    private static File mediaStorageDir = null;
+    private File mediaFile = null;
+    private File mediaStorageDir = null;
     private Handler handlerNetworkExecutorResult;   // buzón: el hilo del servidor deja aquí las órdenes
     private NetworkExecutor networkExecutor;   // hilo del servidor web
     // Semáforo de 1 permiso: o se escribe IMG.jpg o se lee, nunca las dos cosas a la vez
     private final Semaphore semaforoFoto = new Semaphore(1);
     private boolean haciendoFoto = false;   // true mientras la cámara está haciendo una foto
+    private boolean guardarCaptura = false;   // true solo si la foto la pide el botón Capture
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -76,7 +79,10 @@ public class MainActivity extends AppCompatActivity {
         }
 
         Button hacerFoto = findViewById(R.id.button_capture);
-        hacerFoto.setOnClickListener(v -> captureCamera());
+        hacerFoto.setOnClickListener(v -> {
+            guardarCaptura = true;
+            captureCamera();
+        });
 
         // Abrir la pantalla de capturas
         Button verCapturasButton = findViewById(R.id.verCapturasButton);
@@ -102,6 +108,19 @@ public class MainActivity extends AppCompatActivity {
                         right();
                     } else if (orden.equals("STOP")) {      // Añadido: el PDF no tiene este caso
                         stop();
+                    } else if (orden.equals("SIDELEFT")) {
+                        sideLeft();
+                    } else if (orden.equals("SIDERIGHT")) {
+                        sideRight();
+                    } else if (orden.equals("INCREASE")) {
+                        increaseVelocity();
+                    } else if (orden.equals("DECREASE")) {
+                        decreaseVelocity();
+                    } else if (orden.equals("CAPTURE")) {
+                        guardarCaptura = true;
+                        captureCamera();
+                    } else if (orden.startsWith("MSG:")) {
+                        Toast.makeText(MainActivity.this, orden.substring(4), Toast.LENGTH_LONG).show();
                     } else if (orden.equals("CAMERA")) {
                         captureCamera();
                     }
@@ -128,6 +147,10 @@ public class MainActivity extends AppCompatActivity {
     private void left()     { Toast.makeText(this, "LEFT", Toast.LENGTH_SHORT).show(); }
     private void right()    { Toast.makeText(this, "RIGHT", Toast.LENGTH_SHORT).show(); }
     private void stop()     { Toast.makeText(this, "STOP", Toast.LENGTH_SHORT).show(); }
+    private void sideLeft()         { Toast.makeText(this, "LATERAL IZQ", Toast.LENGTH_SHORT).show(); }
+    private void sideRight()        { Toast.makeText(this, "LATERAL DCHA", Toast.LENGTH_SHORT).show(); }
+    private void increaseVelocity() { Toast.makeText(this, "+ VELOCIDAD", Toast.LENGTH_SHORT).show(); }
+    private void decreaseVelocity() { Toast.makeText(this, "- VELOCIDAD", Toast.LENGTH_SHORT).show(); }
 
 
     // Abre la cámara trasera (id 0). Devuelve null si no se puede.
@@ -156,10 +179,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
 
-    private static File getOutputMediaFile() {
-        if (mediaStorageDir == null){
-            mediaStorageDir = new
-                    File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "MyCameraApp");
+    // Modificado respecto al PDF: getExternalFilesDir en vez de la carpeta pública,
+    // porque en Android 10+ la carpeta pública da "Permission denied"
+    private File getOutputMediaFile() {
+        if (mediaStorageDir == null) {
+            mediaStorageDir = new File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "MyCameraApp");
             if (!mediaStorageDir.exists()) {
                 if (!mediaStorageDir.mkdirs()) {
                     Log.d("MyCameraApp", "failed to create directory");
@@ -167,7 +191,7 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         }
-        if (mediaFile==null) {
+        if (mediaFile == null) {
             mediaFile = new File(mediaStorageDir.getPath() + File.separator + "IMG.jpg");
         }
         return mediaFile;
@@ -229,15 +253,20 @@ public class MainActivity extends AppCompatActivity {
                         semaforoFoto.release();              // devuelvo el turno, pase lo que pase
                     }
 
-                    // Guardar también una copia a resolución completa en "capturas"
-                    File capturaFile = getCaptureFile();
-                    if (capturaFile != null) {
-                        try {
-                            FileOutputStream fos2 = new FileOutputStream(capturaFile);
-                            fos2.write(data);   // data = foto original, sin redimensionar
-                            fos2.close();
-                        } catch (Exception e) {
-                            Log.e("onPictureTaken", "ERROR copia: " + e);
+                    // Se guarda solo si la foto la pide el boton hacerFoto
+                    if (guardarCaptura) {
+                        guardarCaptura = false;
+
+                        // Guardar también una copia a resolución completa en "capturas"
+                        File capturaFile = getCaptureFile();
+                        if (capturaFile != null) {
+                            try {
+                                FileOutputStream fos2 = new FileOutputStream(capturaFile);
+                                fos2.write(data);   // data = foto original, sin redimensionar
+                                fos2.close();
+                            } catch (Exception e) {
+                                Log.e("onPictureTaken", "ERROR copia: " + e);
+                            }
                         }
                     }
                 }
@@ -245,11 +274,20 @@ public class MainActivity extends AppCompatActivity {
 
 
     byte[] resizeImage(byte[] input) {
-        Bitmap originalBitmap = BitmapFactory.decodeByteArray(input, 0, input.length);
-        Bitmap resizedBitmap = Bitmap.createScaledBitmap(originalBitmap, 80, 107,
-                true);
+        // Modificado: decodificar ya reducida (1/8) → mucho más rápido que a 4000x3000
+        BitmapFactory.Options opciones = new BitmapFactory.Options();
+        opciones.inSampleSize = 8;
+        Bitmap originalBitmap = BitmapFactory.decodeByteArray(input, 0, input.length, opciones);
+
+        // Escalar en horizontal (320x240) y girar 90º → 240x320 en vertical
+        Bitmap resizedBitmap = Bitmap.createScaledBitmap(originalBitmap, 320, 240, true);
+        Matrix giro = new Matrix();
+        giro.postRotate(90);
+        resizedBitmap = Bitmap.createBitmap(resizedBitmap, 0, 0,
+                resizedBitmap.getWidth(), resizedBitmap.getHeight(), giro, true);
+
         ByteArrayOutputStream blob = new ByteArrayOutputStream();
-        resizedBitmap.compress(Bitmap.CompressFormat.JPEG, 100, blob);
+        resizedBitmap.compress(Bitmap.CompressFormat.JPEG, 80, blob);   // calidad 80: pesa menos, se nota poco
         return blob.toByteArray();
     }
 
@@ -365,6 +403,36 @@ public class MainActivity extends AppCompatActivity {
                             }
                             else if (urlObjectString.toUpperCase().startsWith("/STOP")) {
                                 showDisplayMessage("STOP");
+                                enviarIndex(out);
+                            }
+                            else if (urlObjectString.toUpperCase().startsWith("/SIDELEFT")) {
+                                showDisplayMessage("SIDELEFT");
+                                enviarIndex(out);
+                            }
+                            else if (urlObjectString.toUpperCase().startsWith("/SIDERIGHT")) {
+                                showDisplayMessage("SIDERIGHT");
+                                enviarIndex(out);
+                            }
+                            else if (urlObjectString.toUpperCase().startsWith("/INCREASE")) {
+                                showDisplayMessage("INCREASE");
+                                enviarIndex(out);
+                            }
+                            else if (urlObjectString.toUpperCase().startsWith("/DECREASE")) {
+                                showDisplayMessage("DECREASE");
+                                enviarIndex(out);
+                            }
+                            else if (urlObjectString.toUpperCase().startsWith("/CAPTURE")) {
+                                showDisplayMessage("CAPTURE");
+                                enviarIndex(out);
+                            }
+                            // Añadido: formulario SHOW MESSAGE → llega como /message?text=hola
+                            else if (urlObjectString.toUpperCase().startsWith("/MESSAGE")) {
+                                String texto = "";
+                                int pos = urlObjectString.indexOf("text=");
+                                if (pos != -1) {
+                                    texto = URLDecoder.decode(urlObjectString.substring(pos + 5), "UTF-8");
+                                }
+                                showDisplayMessage("MSG:" + texto);
                                 enviarIndex(out);
                             }
 
