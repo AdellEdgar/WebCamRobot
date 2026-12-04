@@ -106,7 +106,7 @@ public class MainActivity extends AppCompatActivity {
                         left();
                     } else if (orden.equals("RIGHT")) {
                         right();
-                    } else if (orden.equals("STOP")) {      // Añadido: el PDF no tiene este caso
+                    } else if (orden.equals("STOP")) {
                         stop();
                     } else if (orden.equals("SIDELEFT")) {
                         sideLeft();
@@ -165,7 +165,6 @@ public class MainActivity extends AppCompatActivity {
         return camera;
     }
 
-
     // Inicializar mCamera, CameraPreview y añadirlo al FrameLayout
     private void startCamera() {
         haciendoFoto = false;   // por si se minimizó la app a mitad de una foto
@@ -178,9 +177,6 @@ public class MainActivity extends AppCompatActivity {
         cameraPreviewFrameLayout.addView(mCameraPreview);
     }
 
-
-    // Modificado respecto al PDF: getExternalFilesDir en vez de la carpeta pública,
-    // porque en Android 10+ la carpeta pública da "Permission denied"
     private File getOutputMediaFile() {
         if (mediaStorageDir == null) {
             mediaStorageDir = new File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "MyCameraApp");
@@ -196,7 +192,6 @@ public class MainActivity extends AppCompatActivity {
         }
         return mediaFile;
     }
-
 
     // Devuelve un archivo nuevo en la carpeta "capturas" para cada foto
     private File getCaptureFile() {
@@ -378,13 +373,13 @@ public class MainActivity extends AppCompatActivity {
                             String urlObjectString = st.nextToken();           // "/forward"
                             Log.v("urlObjectString", urlObjectString);
 
-                            // PASO 16: página principal
+                            // Página principal
                             if (urlObjectString.toUpperCase().startsWith("/INDEX.HTML") ||
                                     urlObjectString.toUpperCase().equals("/INDEX.HTM") ||
                                     urlObjectString.equals("/")) {
                                 enviarIndex(out);
                             }
-                            // PASO 17: órdenes de movimiento → orden al Handler + devolver la página
+                            // Ordenes de movimiento → orden al Handler + devolver la página
                             else if (urlObjectString.toUpperCase().startsWith("/FORWARD")) {
                                 showDisplayMessage("FORWARD");
                                 enviarIndex(out);
@@ -425,7 +420,7 @@ public class MainActivity extends AppCompatActivity {
                                 showDisplayMessage("CAPTURE");
                                 enviarIndex(out);
                             }
-                            // Añadido: formulario SHOW MESSAGE → llega como /message?text=hola
+                            // Formulario SHOW MESSAGE → llega como /message?text=hola
                             else if (urlObjectString.toUpperCase().startsWith("/MESSAGE")) {
                                 String texto = "";
                                 int pos = urlObjectString.indexOf("text=");
@@ -436,7 +431,7 @@ public class MainActivity extends AppCompatActivity {
                                 enviarIndex(out);
                             }
 
-                            // PASO 18: el navegador pide la imagen de la cámara
+                            // El navegador pide la imagen de la cámara
                             else if (urlObjectString.toUpperCase().startsWith("/CAMERA.JPG") ||
                                     urlObjectString.toUpperCase().startsWith("/CAMERA.")) {
 
