@@ -71,7 +71,7 @@ public class MainActivity extends AppCompatActivity {
             return insets;
         });
 
-        cameraPreviewFrameLayout = (FrameLayout) findViewById(R.id.cameraView);
+        cameraPreviewFrameLayout = findViewById(R.id.cameraView);
 
         // Si no hay permiso, lo pedimos. La cámara se abre en onResume()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
